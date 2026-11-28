@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen Link</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #0d0f1a; color: #e8ecff; font-family: system-ui, sans-serif; }
+  body { display: flex; justify-content: center; }
+  main { width: min(100vw, 560px); padding: 12px; box-sizing: border-box; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: 1px; color: #7df9ff; text-shadow: 0 0 12px rgba(125, 249, 255, 0.5); }
+  .stats { display: flex; gap: 14px; font-size: 14px; color: #a9b1d6; }
+  .stats b { color: #fff; }
+  .bar { display: flex; gap: 8px; margin-top: 10px; justify-content: center; flex-wrap: wrap; }
+  button {
+    background: #1b2036; color: #e8ecff; border: 1px solid #2e3555; border-radius: 8px;
+    padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: #7df9ff; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .wrap { position: relative; }
+  canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: 14px; background: #121528; touch-action: manipulation; }
+  #clear {
+    position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(8, 10, 22, 0.78); border-radius: 14px; gap: 10px; text-align: center;
+  }
+  #clear.show { display: flex; }
+  #clear h2 { margin: 0; font-size: 36px; color: #ffe066; text-shadow: 0 0 18px rgba(255, 224, 102, 0.6); }
+  #clear .stars { font-size: 40px; letter-spacing: 6px; color: #ffe066; }
+  #clear .stars .off { color: #3a3f5c; }
+  .help { font-size: 12px; color: #6b7399; text-align: center; margin-top: 10px; line-height: 1.6; }
+  a { color: #7df9ff; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>LUMEN LINK</h1>
+    <div class="stats">
+      <span>레벨 <b id="level">1</b></span>
+      <span>이동 <b id="moves">0</b></span>
+      <span>기준 <b id="par">0</b></span>
+    </div>
+  </header>
+  <div class="wrap">
+    <canvas id="board" width="560" height="560"></canvas>
+    <div id="clear">
+      <h2>CLEAR!</h2>
+      <div class="stars" id="stars"></div>
+      <div id="result"></div>
+      <button id="next">다음 레벨 →</button>
+    </div>
+  </div>
+  <div class="bar">
+    <button id="prev">← 이전</button>
+    <button id="reset">처음부터 (R)</button>
+    <button id="skip">다음 →</button>
+  </div>
+  <p class="help">
+    타일을 눌러 회전(우클릭·Shift+클릭은 반대 방향)해서 중앙 코어의 빛을 모든 타일에 연결하세요.<br>
+    기준 이동 수 이내로 풀면 별 3개. 진행 상황은 브라우저에 저장됩니다.
+  </p>
+</main>
+<script src="game.js"></script>
+</body>
+</html>
