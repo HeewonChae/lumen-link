@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Lumen Link capture</title>
+<style>
+  html, body { margin: 0; background: #000; }
+  /* Kept inside the viewport (under the composite) so Chrome does not throttle its animation frames. */
+  iframe { position: absolute; left: 0; top: 0; width: 560px; height: 760px; border: 0; z-index: 0; }
+  #comp { display: block; position: relative; z-index: 1; }
+</style>
+</head>
+<body>
+<!-- The game runs in an iframe hidden under the composite in demo mode; #comp lays it out as a 1280x720 trailer frame. -->
+<iframe id="game"></iframe>
+<canvas id="comp" width="1280" height="720"></canvas>
+<script>
+"use strict";
+const q = new URLSearchParams(location.search);
+const DURATION = Number(q.get("sec")) || 10;
+const COVER_LEVEL = Number(q.get("coverLevel")) || 16;
+const frame = document.getElementById("game");
+frame.src = `../../index.html?demo&levels=${q.get("levels") || "5,16,8"}`;
+
+const comp = document.getElementById("comp");
+const c = comp.getContext("2d");
+const CW = 1280;
+const CH = 720;
+const BX = 640;
+const BY = 92;
+const BS = 600;
+const dots = Array.from({ length: 90 }, () => ({ x: Math.random() * CW, y: Math.random() * CH, s: Math.random() * 1.6 + 0.4, tw: Math.random() * 6 }));
+let t0 = 0;
+let lumen = null;
+
+function rr(x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+function chip(x, y, color, text) {
+  c.font = "600 22px system-ui, sans-serif";
+  const w = c.measureText(text).width + 44;
+  rr(x, y, w, 44, 22);
+  c.fillStyle = "rgba(27,32,54,0.9)";
+  c.fill();
+  c.strokeStyle = color;
+  c.lineWidth = 2;
+  c.stroke();
+  c.beginPath();
+  c.arc(x + 20, y + 22, 6, 0, Math.PI * 2);
+  c.fillStyle = color;
+  c.fill();
+  c.fillStyle = "#e8ecff";
+  c.textAlign = "left";
+  c.textBaseline = "middle";
+  c.fillText(text, x + 34, y + 23);
+}
+
+const ease = (k) => 1 - Math.pow(1 - Math.max(0, Math.min(1, k)), 3);
+
+function render() {
+  const t = (performance.now() - t0) / 1000;
+  c.textAlign = "left";
+  const g = c.createLinearGradient(0, 0, CW, CH);
+  g.addColorStop(0, "#141a33");
+  g.addColorStop(1, "#07080f");
+  c.fillStyle = g;
+  c.fillRect(0, 0, CW, CH);
+  for (const d of dots) {
+    c.globalAlpha = 0.25 + 0.25 * Math.sin(d.tw + t * 2);
+    c.fillStyle = "#7df9ff";
+    c.fillRect(d.x, d.y, d.s, d.s);
+  }
+  c.globalAlpha = 1;
+
+  const a = ease(t / 0.6);
+  c.globalAlpha = a;
+  c.save();
+  c.shadowColor = "#7df9ff";
+  c.shadowBlur = 30;
+  c.fillStyle = "#7df9ff";
+  c.font = "bold 86px system-ui, sans-serif";
+  c.textAlign = "left";
+  c.textBaseline = "alphabetic";
+  c.fillText("Lumen Link", 64 - (1 - a) * 40, 196);
+  c.restore();
+  c.globalAlpha = a;
+  c.fillStyle = "#c3cae8";
+  c.font = "500 27px system-ui, sans-serif";
+  c.fillText("타일을 돌려 코어의 빛을 모든 램프에", 68, 248);
+  c.fillText("연결하는 퍼즐", 68, 284);
+  const chips = [
+    ["#7df9ff", "WRAP 보드 · 가장자리가 이어짐"],
+    ["#ffe066", "오늘의 퍼즐 · 매일 새 문제"],
+    ["#ffb347", "힌트 · 되돌리기 · 타일 잠금"],
+    ["#c3a6ff", "빛 흐름 연출 · 효과음"],
+  ];
+  chips.forEach(([col, text], i) => {
+    const k = ease((t - 0.5 - i * 0.25) / 0.5);
+    c.globalAlpha = k;
+    chip(68 - (1 - k) * 30, 330 + i * 62, col, text);
+  });
+  c.globalAlpha = ease((t - 1.6) / 0.6);
+  c.fillStyle = "#6b7399";
+  c.font = "500 20px system-ui, sans-serif";
+  c.textBaseline = "alphabetic";
+  c.fillText("v2 · 브라우저에서 바로 플레이", 68, 628);
+  c.globalAlpha = 1;
+
+  if (!lumen) return;
+  const info = lumen.info();
+  // Board header
+  c.textBaseline = "alphabetic";
+  c.textAlign = "left";
+  c.font = "bold 26px system-ui, sans-serif";
+  c.fillStyle = "#e8ecff";
+  c.fillText(`LEVEL ${info.level}`, BX, 62);
+  const lw = c.measureText(`LEVEL ${info.level}`).width;
+  c.font = "500 20px system-ui, sans-serif";
+  c.fillStyle = "#a9b1d6";
+  c.fillText(`${info.size}×${info.size}  ·  이동 ${info.moves} / 기준 ${info.par}`, BX + lw + 18, 62);
+  if (info.wrap) {
+    c.font = "bold 16px system-ui, sans-serif";
+    const bw = c.measureText("WRAP").width + 16;
+    rr(BX + BS - bw, 42, bw, 26, 6);
+    c.fillStyle = "#7df9ff";
+    c.fill();
+    c.fillStyle = "#0d0f1a";
+    c.textAlign = "center";
+    c.fillText("WRAP", BX + BS - bw / 2, 61);
+  }
+  // Progress bar: lit tiles
+  rr(BX, 74, BS, 6, 3);
+  c.fillStyle = "rgba(255,255,255,0.08)";
+  c.fill();
+  rr(BX, 74, BS * (info.lit / info.total), 6, 3);
+  c.fillStyle = info.solved ? "#ffe066" : "#7df9ff";
+  c.fill();
+
+  c.save();
+  c.shadowColor = info.solved ? "rgba(255,224,102,0.6)" : "rgba(125,249,255,0.35)";
+  c.shadowBlur = 40;
+  rr(BX, BY, BS, BS, 18);
+  c.fillStyle = "#121528";
+  c.fill();
+  c.restore();
+  c.save();
+  rr(BX, BY, BS, BS, 18);
+  c.clip();
+  c.drawImage(lumen.canvas, BX, BY, BS, BS);
+  c.restore();
+}
+
+function loop() {
+  render();
+  requestAnimationFrame(loop);
+}
+
+async function upload(name, blob) {
+  await fetch(`/save?name=${encodeURIComponent(name)}`, { method: "POST", body: blob });
+}
+
+// Cover: the wrap level during the demo's pause at ~70% lit, once every tile has stopped turning.
+let coverDone = false;
+function tryCover() {
+  if (coverDone) return;
+  const t = (performance.now() - t0) / 1000;
+  const info = lumen.info();
+  if ((info.level === COVER_LEVEL && !info.solved && info.calm && info.lit / info.total >= 0.7) || t > 9) {
+    coverDone = true;
+    comp.toBlob((b) => upload("cover.png", b), "image/png");
+    return;
+  }
+  requestAnimationFrame(tryCover);
+}
+
+frame.addEventListener("load", () => {
+  lumen = frame.contentWindow.lumen;
+  t0 = performance.now();
+  loop();
+  tryCover();
+  const types = ["video/mp4;codecs=avc1.640028", "video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9"];
+  const mimeType = types.find((m) => MediaRecorder.isTypeSupported(m));
+  const rec = new MediaRecorder(comp.captureStream(30), { mimeType, videoBitsPerSecond: 2_400_000 });
+  const chunks = [];
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  rec.onstop = async () => {
+    const ext = mimeType.startsWith("video/mp4") ? "mp4" : "webm";
+    await upload(`gameplay.${ext}`, new Blob(chunks, { type: mimeType }));
+    await fetch("/done", { method: "POST" });
+  };
+  rec.start(500);
+  setTimeout(() => rec.stop(), DURATION * 1000 + 300);
+});
+</script>
+</body>
+</html>
