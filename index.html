@@ -8,27 +8,41 @@
   html, body { margin: 0; min-height: 100%; background: #0d0f1a; color: #e8ecff; font-family: system-ui, sans-serif; }
   body { display: flex; justify-content: center; }
   main { width: min(100vw, 560px); padding: 12px; box-sizing: border-box; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   h1 { font-size: 22px; margin: 0; letter-spacing: 1px; color: #7df9ff; text-shadow: 0 0 12px rgba(125, 249, 255, 0.5); }
-  .stats { display: flex; gap: 14px; font-size: 14px; color: #a9b1d6; }
-  .stats b { color: #fff; }
-  .bar { display: flex; gap: 8px; margin-top: 10px; justify-content: center; flex-wrap: wrap; }
+  .tabs { display: flex; gap: 4px; background: #151a2e; border-radius: 10px; padding: 3px; }
+  .tabs button { border: 0; background: transparent; padding: 6px 10px; font-size: 13px; color: #a9b1d6; }
+  .tabs button.on { background: #24305a; color: #fff; }
+  .stats { display: flex; gap: 14px; font-size: 14px; color: #a9b1d6; margin-bottom: 10px; align-items: center; flex-wrap: wrap; }
+  .stats b { color: #fff; font-variant-numeric: tabular-nums; }
+  .badge { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #0d0f1a; background: #7df9ff; border-radius: 6px; padding: 2px 6px; }
+  .badge[hidden] { display: none; }
+  .bar { display: flex; gap: 6px; margin-top: 10px; justify-content: center; flex-wrap: wrap; }
   button {
     background: #1b2036; color: #e8ecff; border: 1px solid #2e3555; border-radius: 8px;
-    padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer;
+    padding: 8px 12px; font: inherit; font-size: 14px; cursor: pointer;
   }
   button:hover:not(:disabled) { border-color: #7df9ff; }
   button:disabled { opacity: 0.4; cursor: default; }
+  button.active { border-color: #ffb347; color: #ffb347; }
+  kbd { font: inherit; font-size: 11px; color: #6b7399; margin-left: 2px; }
   .wrap { position: relative; }
-  canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: 14px; background: #121528; touch-action: manipulation; }
-  #clear {
+  canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: 14px; background: #121528; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+  .overlay {
     position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
-    background: rgba(8, 10, 22, 0.78); border-radius: 14px; gap: 10px; text-align: center;
+    background: rgba(8, 10, 22, 0.82); border-radius: 14px; gap: 10px; text-align: center;
   }
-  #clear.show { display: flex; }
+  .overlay.show { display: flex; }
   #clear h2 { margin: 0; font-size: 36px; color: #ffe066; text-shadow: 0 0 18px rgba(255, 224, 102, 0.6); }
   #clear .stars { font-size: 40px; letter-spacing: 6px; color: #ffe066; }
   #clear .stars .off { color: #3a3f5c; }
+  #clear .sub { font-size: 13px; color: #a9b1d6; }
+  #levels { justify-content: flex-start; padding: 18px; box-sizing: border-box; overflow: auto; }
+  #levels h3 { margin: 0 0 6px; color: #7df9ff; }
+  .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; width: 100%; }
+  .grid button { padding: 8px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .grid small { font-size: 11px; color: #ffe066; min-height: 14px; }
+  .grid .w { color: #7df9ff; }
   .help { font-size: 12px; color: #6b7399; text-align: center; margin-top: 10px; line-height: 1.6; }
   a { color: #7df9ff; }
 </style>
@@ -37,29 +51,48 @@
 <main>
   <header>
     <h1>LUMEN LINK</h1>
-    <div class="stats">
-      <span>레벨 <b id="level">1</b></span>
-      <span>이동 <b id="moves">0</b></span>
-      <span>기준 <b id="par">0</b></span>
+    <div class="tabs">
+      <button id="modeCampaign" class="on">캠페인</button>
+      <button id="modeDaily">오늘의 퍼즐</button>
     </div>
   </header>
+  <div class="stats">
+    <span id="levelLabel">레벨 <b id="level">1</b></span>
+    <span>이동 <b id="moves">0</b> / 기준 <b id="par">0</b></span>
+    <span>시간 <b id="time">0:00</b></span>
+    <span id="wrapBadge" class="badge" title="가장자리가 반대편과 이어집니다" hidden>WRAP</span>
+  </div>
   <div class="wrap">
     <canvas id="board" width="560" height="560"></canvas>
-    <div id="clear">
+    <div id="clear" class="overlay">
       <h2>CLEAR!</h2>
       <div class="stars" id="stars"></div>
       <div id="result"></div>
+      <div class="sub" id="bestLine"></div>
       <button id="next">다음 레벨 →</button>
+    </div>
+    <div id="levels" class="overlay">
+      <h3>레벨 선택</h3>
+      <div class="grid" id="levelGrid"></div>
+      <button id="closeLevels">닫기</button>
     </div>
   </div>
   <div class="bar">
-    <button id="prev">← 이전</button>
-    <button id="reset">처음부터 (R)</button>
-    <button id="skip">다음 →</button>
+    <button id="prev" title="이전 레벨">←</button>
+    <button id="undo">되돌리기<kbd>Z</kbd></button>
+    <button id="hint">힌트 <span id="hints">3</span><kbd>H</kbd></button>
+    <button id="lock">잠금<kbd>L</kbd></button>
+    <button id="reset">처음부터<kbd>R</kbd></button>
+    <button id="skip" title="다음 레벨">→</button>
+  </div>
+  <div class="bar">
+    <button id="levelsBtn">레벨 선택</button>
+    <button id="mute">소리 켜짐<kbd>M</kbd></button>
   </div>
   <p class="help">
     타일을 눌러 회전(우클릭·Shift+클릭은 반대 방향)해서 중앙 코어의 빛을 모든 타일에 연결하세요.<br>
-    기준 이동 수 이내로 풀면 별 3개. 진행 상황은 브라우저에 저장됩니다. 
+    길게 누르거나 잠금 모드에서 누르면 타일을 잠가 실수로 돌리지 않게 합니다. 힌트를 쓰면 별은 최대 2개입니다.<br>
+    레벨 16부터는 WRAP 보드: 가장자리가 반대편과 이어집니다. 진행 상황은 브라우저에 저장됩니다.
   </p>
 </main>
 <script src="game.js"></script>
