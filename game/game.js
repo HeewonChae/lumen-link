@@ -3,17 +3,28 @@
 const $ = (id) => document.getElementById(id);
 const canvas = $("board");
 const ctx = canvas.getContext("2d");
-const S = 560; // logical board size in px
+const S = 560; // logical board size; layout() scales it to the real canvas
 const SAVE_KEY = "lumen-link.progress";
 const MUTE_KEY = "lumen-link.muted";
 const HINTS = 3;
-const WRAP_FROM = 16;
+const LONG_PRESS_MS = 450;
+const GUIDE_MOVES = 3; // the first level rings the tile to tap for this many moves
+const SHORT = 2; // owner value of tiles where the two colours have joined
 
-// ?demo solves puzzles automatically without saving (used to record trailers).
-// Optional: &levels=5,16,7 picks the campaign levels it plays in order.
-const params = new URLSearchParams(location.search);
-const DEMO = params.has("demo");
-const DEMO_LEVELS = (params.get("levels") || "5,16,6").split(",").map(Number).filter((n) => n > 0);
+// A level is open when it starts a chapter, when the level before it is cleared,
+// or when an older save had already unlocked it.
+const CHAPTERS = [
+  { name: "Classic", from: 1, to: 15, note: "One core, solid edges" },
+  { name: "Wrap", from: 16, to: 27, note: "Edges join the opposite side" },
+  { name: "Twin cores", from: 28, to: 39, note: "Two colours that must not touch" },
+  { name: "Twin wrap", from: 40, to: Infinity, note: "Both at once, without end" },
+];
+
+// One entry per core: the colour of its light, of the core itself and of the lamps it lights.
+const LIGHTS = [
+  { rgb: "125,249,255", hex: "#7df9ff", core: "#ffb347", coreDot: "#fff3d6", lamp: "#ffe066", lampEdge: "#fff7c2", tile: "#18203d" },
+  { rgb: "255,122,217", hex: "#ff7ad9", core: "#c77dff", coreDot: "#f3e3ff", lamp: "#ffb3ec", lampEdge: "#ffe6f8", tile: "#2a1b3a" },
+];
 
 // Connection bits: N=1, E=2, S=4, W=8. Rotating clockwise shifts each bit one step.
 const DIRS = [
@@ -26,15 +37,6 @@ const rotCW = (m) => ((m << 1) | (m >> 3)) & 15;
 const rotCCW = (m) => ((m >> 1) | (m << 3)) & 15;
 const degreeOf = (m) => (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1);
 
-function fitCanvas() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = S * dpr;
-  canvas.height = S * dpr;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-fitCanvas();
-addEventListener("resize", fitCanvas);
-
 // Seeded RNG so a level number always produces the same puzzle.
 function mulberry32(seed) {
   return () => {
@@ -45,30 +47,51 @@ function mulberry32(seed) {
   };
 }
 
+// ---------- layout ----------
+// The board is the largest square that fits the stage; the canvas keeps S logical units across.
+function layout() {
+  const stage = $("stage");
+  const side = Math.max(120, Math.floor(Math.min(stage.clientWidth, stage.clientHeight)));
+  $("boardBox").style.width = $("boardBox").style.height = `${side}px`;
+  const px = Math.round(side * Math.min(window.devicePixelRatio || 1, 2));
+  if (canvas.width !== px) canvas.width = canvas.height = px;
+  ctx.setTransform(px / S, 0, 0, px / S, 0, 0);
+}
+addEventListener("resize", layout);
+// The stage also changes size when the tip line appears or the stats wrap.
+new ResizeObserver(layout).observe($("stage"));
+
 // ---------- persistence ----------
 function loadProgress() {
+  const fresh = { unlocked: 1, last: 1, stars: {}, best: {}, daily: {} };
   try {
     const p = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (p && Number.isInteger(p.unlocked)) {
-      return { unlocked: p.unlocked, stars: p.stars || {}, best: p.best || {}, daily: p.daily || {} };
+      return { ...fresh, ...p, last: Number.isInteger(p.last) ? p.last : p.unlocked };
     }
   } catch { /* ignore */ }
-  return { unlocked: 1, stars: {}, best: {}, daily: {} };
+  return fresh;
 }
 function saveProgress() {
-  if (DEMO) return;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(progress)); } catch { /* ignore */ }
 }
 function loadMuted() { try { return localStorage.getItem(MUTE_KEY) === "1"; } catch { return false; } }
 
 const progress = loadProgress();
 
+function isOpen(lv) {
+  return lv >= 1 && (lv <= progress.unlocked || progress.stars[lv - 1] > 0 || CHAPTERS.some((c) => c.from === lv));
+}
+function chapterOf(lv) { return CHAPTERS.find((c) => lv >= c.from && lv <= c.to); }
+function totalStars() { return Object.values(progress.stars).reduce((a, b) => a + b, 0); }
+
 // ---------- audio ----------
+// The AudioContext is created by the first beep, which only ever follows a tap, click or key press.
 let audio = null;
 let muted = loadMuted();
 
 function beep(freq, dur, type = "sine", vol = 0.08, slideTo = 0) {
-  if (muted || DEMO) return;
+  if (muted) return;
   if (!audio) {
     try { audio = new AudioContext(); } catch { return; }
   }
@@ -89,34 +112,48 @@ function seq(notes, gap, type = "triangle", vol = 0.08, dur = 0.14) {
   notes.forEach((f, i) => setTimeout(() => beep(f, dur, type, vol), i * gap));
 }
 
+// Lamps climb a pentatonic scale, so the more lamps are lit the higher the next one rings.
+const LAMP_SCALE = [0, 2, 4, 7, 9];
+const LAMP_BASE_HZ = 523.25;
+const LAMP_TOP_STEP = 14;
+function lampNote(k) {
+  const step = Math.min(k, LAMP_TOP_STEP);
+  return LAMP_BASE_HZ * 2 ** ((LAMP_SCALE[step % 5] + 12 * Math.floor(step / 5)) / 12);
+}
+
 const sfx = {
   rotate: () => beep(420, 0.05, "square", 0.03),
-  connect: (frac) => beep(440 + frac * 660, 0.16, "triangle", 0.07),
-  lamp: () => beep(1320, 0.12, "sine", 0.05),
+  connect: (frac) => beep(330 + frac * 330, 0.14, "triangle", 0.05),
+  lamp: (k) => beep(lampNote(k), 0.22, "sine", 0.07),
   lock: (on) => beep(on ? 300 : 220, 0.08, "square", 0.04),
   hint: () => seq([660, 990], 80, "sine", 0.06),
   undo: () => beep(360, 0.07, "triangle", 0.05, 260),
+  short: () => beep(110, 0.3, "sawtooth", 0.07, 55),
   solve: () => seq([523, 659, 784, 1047, 1319], 80, "triangle", 0.08, 0.2),
 };
 
 // ---------- state ----------
 let mode = "campaign"; // campaign | daily
-let level = progress.unlocked;
-let size, wrap, src, solution, solDepth, tiles, locked, spin, glow, flash, powered, dist, parentDir;
+let level = isOpen(progress.last) ? progress.last : 1;
+let size, wrap, twin, cores, lamps, solution, solDepth, tiles, locked, spin, glow, flash;
+let owner, powered, dist, parentDir; // owner: -1 dark, 0 or 1 the core that lights the tile, SHORT
 let moves, par, solved, history, hintsLeft, hintUsed, timeStart, timeEnd, earned;
 let lockMode = false;
 let sparks = [];
-let demoT = 0;
-let demoIdx = 0;
-let demoHeld = false;
-let solvedAt = 0;
+let ripples = [];
+let shake = 0;
+let cursor = -1; // keyboard cursor; drawn only while the keyboard is in use
+let keyboardActive = false;
 
-function gridSize(lv) { return Math.min(8, 4 + Math.floor((lv - 1) / 3)); }
+const sizeFor = (lv, from, start) => Math.min(8, start + Math.floor((lv - from) / 3));
 
-// Levels 1-15 keep their original seeds; from level 16 the board wraps around its edges.
+// Levels below 28 keep the seeds and shapes they have always had, so old saves still match.
 function levelConfig(lv) {
-  if (lv < WRAP_FROM) return { size: gridSize(lv), wrap: false, seed: lv * 7919 + 17 };
-  return { size: Math.min(8, 5 + Math.floor((lv - WRAP_FROM) / 3)), wrap: true, seed: lv * 7919 + 17 };
+  const seed = lv * 7919 + 17;
+  if (lv < 16) return { size: sizeFor(lv, 1, 4), wrap: false, twin: false, seed };
+  if (lv < 28) return { size: sizeFor(lv, 16, 5), wrap: true, twin: false, seed };
+  if (lv < 40) return { size: sizeFor(lv, 28, 5), wrap: false, twin: true, seed };
+  return { size: sizeFor(lv, 40, 6), wrap: true, twin: true, seed };
 }
 
 function todayKey() {
@@ -125,7 +162,7 @@ function todayKey() {
 }
 function dailyConfig() {
   const seed = Number(todayKey().replaceAll("-", ""));
-  return { size: 6, wrap: true, seed: seed * 31 + 7 };
+  return { size: 6, wrap: true, twin: false, seed: seed * 31 + 7 };
 }
 
 function neighbor(i, d) {
@@ -140,14 +177,18 @@ function neighbor(i, d) {
   return y * size + x;
 }
 
-// Random-frontier spanning tree: every cell is reachable from the source through exactly one path,
-// which guarantees the puzzle is solvable and that "all cells powered" means no loose ends.
+// Random-frontier spanning tree: every cell is reachable from its core through exactly one path,
+// which guarantees the puzzle is solvable. With two cores the same growth makes two trees that
+// never touch, and every arm on the board is used, so there is no room for a stray link.
 function generate(cfg) {
   const rng = mulberry32(cfg.seed);
   size = cfg.size;
   wrap = cfg.wrap;
+  twin = cfg.twin;
   const n = size * size;
-  src = Math.floor(size / 2) * size + Math.floor(size / 2);
+  const at = (x, y) => y * size + x;
+  const mid = Math.floor(size / 2);
+  cores = twin ? [at(1, 1), at(size - 2, size - 2)] : [at(mid, mid)];
   solution = new Array(n).fill(0);
   solDepth = new Array(n).fill(0);
   const visited = new Array(n).fill(false);
@@ -158,19 +199,28 @@ function generate(cfg) {
       if (j >= 0) frontier.push([i, j, d]);
     }
   };
-  visited[src] = true;
-  pushEdges(src);
-  while (frontier.length) {
-    const k = (rng() * frontier.length) | 0;
-    const [from, to, d] = frontier[k];
-    frontier[k] = frontier[frontier.length - 1];
-    frontier.pop();
-    if (visited[to]) continue;
+  const link = (from, to, d) => {
     visited[to] = true;
     solution[from] |= d.bit;
     solution[to] |= d.opp;
     solDepth[to] = solDepth[from] + 1;
     pushEdges(to);
+  };
+  for (const c of cores) visited[c] = true;
+  if (twin) {
+    // Give each core one arm first, so the other tree cannot wall it in and leave it with none.
+    for (const c of cores) {
+      const d = DIRS[(rng() * 4) | 0];
+      link(c, neighbor(c, d), d);
+    }
+  }
+  for (const c of cores) pushEdges(c);
+  while (frontier.length) {
+    const k = (rng() * frontier.length) | 0;
+    const [from, to, d] = frontier[k];
+    frontier[k] = frontier[frontier.length - 1];
+    frontier.pop();
+    if (!visited[to]) link(from, to, d);
   }
 
   tiles = solution.slice();
@@ -186,6 +236,8 @@ function generate(cfg) {
     tiles[i] = rotCW(tiles[i]);
     par = minTurns(tiles[i], solution[i]);
   }
+  lamps = [];
+  for (let i = 0; i < n; i++) if (degreeOf(solution[i]) === 1 && !cores.includes(i)) lamps.push(i);
   locked = new Array(n).fill(false);
   spin = new Array(n).fill(0);
   glow = new Array(n).fill(0);
@@ -199,7 +251,9 @@ function generate(cfg) {
   earned = 0;
   solved = false;
   sparks = [];
-  powered = new Array(n).fill(false);
+  ripples = [];
+  shake = 0;
+  cursor = cores[0];
   computePower();
 }
 
@@ -217,28 +271,39 @@ function minTurns(m, target) {
   return Math.min(cw, 4 - cw) % 4;
 }
 
-// BFS from the core; records each powered tile's depth and the arm that leads back to its parent.
+// BFS from each core; records the powered tile's depth and the arm that leads back to its parent.
+// If the first core's light reaches the second core, that whole network is a short circuit and
+// counts as dark.
 function computePower() {
   const n = size * size;
-  powered = new Array(n).fill(false);
+  owner = new Array(n).fill(-1);
   dist = new Array(n).fill(0);
   parentDir = new Array(n).fill(-1);
-  const queue = [src];
-  powered[src] = true;
-  for (let q = 0; q < queue.length; q++) {
-    const i = queue[q];
-    for (let k = 0; k < 4; k++) {
-      const d = DIRS[k];
-      if (!(tiles[i] & d.bit)) continue;
-      const j = neighbor(i, d);
-      if (j < 0 || powered[j] || !(tiles[j] & d.opp)) continue;
-      powered[j] = true;
-      dist[j] = dist[i] + 1;
-      parentDir[j] = (k + 2) % 4;
-      queue.push(j);
+  cores.forEach((core, id) => {
+    if (owner[core] !== -1) {
+      for (let i = 0; i < n; i++) if (owner[i] === 0) owner[i] = SHORT;
+      return;
     }
-  }
+    const queue = [core];
+    owner[core] = id;
+    for (let q = 0; q < queue.length; q++) {
+      const i = queue[q];
+      for (let k = 0; k < 4; k++) {
+        const d = DIRS[k];
+        if (!(tiles[i] & d.bit)) continue;
+        const j = neighbor(i, d);
+        if (j < 0 || owner[j] !== -1 || !(tiles[j] & d.opp)) continue;
+        owner[j] = id;
+        dist[j] = dist[i] + 1;
+        parentDir[j] = (k + 2) % 4;
+        queue.push(j);
+      }
+    }
+  });
+  powered = owner.map((o) => o === 0 || o === 1);
 }
+const isShorted = () => owner.includes(SHORT);
+const litLamps = () => lamps.filter((i) => powered[i]).length;
 
 function starsFor(m) {
   const s = m <= par ? 3 : m <= Math.ceil(par * 1.5) ? 2 : 1;
@@ -268,6 +333,19 @@ function burst(i, color, n, speed = 1) {
   }
 }
 
+// The wrong tile closest to its core: what a hint fixes and what the first level's ring points at.
+function nextWrongTile() {
+  let pick = -1;
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i] === solution[i]) continue;
+    if (pick < 0 || solDepth[i] < solDepth[pick]) pick = i;
+  }
+  return pick;
+}
+function guiding() {
+  return mode === "campaign" && level === 1 && !progress.stars[1] && !solved && moves < GUIDE_MOVES;
+}
+
 // ---------- actions ----------
 function turn(i, ccw) {
   tiles[i] = ccw ? rotCCW(tiles[i]) : rotCW(tiles[i]);
@@ -276,18 +354,27 @@ function turn(i, ccw) {
 
 function afterChange() {
   const before = powered;
+  const wasShorted = isShorted();
+  const lampsBefore = litLamps();
   computePower();
   let newly = 0;
+  let newLamps = 0;
   for (let i = 0; i < powered.length; i++) {
     if (!powered[i] || before[i]) continue;
     newly++;
     flash[i] = 1;
-    if (degreeOf(tiles[i]) === 1) {
-      burst(i, "#ffe066", 8);
-      sfx.lamp();
+    if (lamps.includes(i)) {
+      burst(i, LIGHTS[owner[i]].lamp, 8);
+      const k = lampsBefore + newLamps++;
+      setTimeout(() => sfx.lamp(k), (newLamps - 1) * 70);
     }
   }
-  if (newly) sfx.connect(powered.filter(Boolean).length / powered.length);
+  if (isShorted() && !wasShorted) {
+    shake = 0.3;
+    sfx.short();
+  } else if (newly && !newLamps) {
+    sfx.connect(powered.filter(Boolean).length / powered.length);
+  }
   if (powered.every(Boolean)) onSolved();
   updateUi();
 }
@@ -324,14 +411,10 @@ function toggleLock(i) {
   sfx.lock(locked[i]);
 }
 
-// Turns the wrong tile closest to the core into its solved orientation and locks it.
+// Turns the wrong tile closest to its core into its solved orientation and locks it.
 function hint() {
   if (solved || hintsLeft <= 0) return;
-  let pick = -1;
-  for (let i = 0; i < tiles.length; i++) {
-    if (tiles[i] === solution[i]) continue;
-    if (pick < 0 || solDepth[i] < solDepth[pick]) pick = i;
-  }
+  const pick = nextWrongTile();
   if (pick < 0) return;
   const k = minTurns(tiles[pick], solution[pick]);
   moves += k;
@@ -350,31 +433,31 @@ function hint() {
 
 function onSolved() {
   solved = true;
-  solvedAt = performance.now();
   timeEnd = performance.now();
   if (!timeStart) timeStart = timeEnd;
   earned = starsFor(moves);
   const t = elapsedSec();
-  for (let i = 0; i < tiles.length; i++) if (degreeOf(tiles[i]) === 1) burst(i, i % 2 ? "#7df9ff" : "#ffe066", 10, 1.4);
-  burst(src, "#ffb347", 30, 2);
+  for (const i of lamps) burst(i, LIGHTS[owner[i]].lamp, 10, 1.4);
+  cores.forEach((c, id) => {
+    burst(c, LIGHTS[id].core, 30, 2);
+    const [x, y] = tileCenter(c);
+    ripples.push({ x, y, t: 0, rgb: LIGHTS[id].rgb });
+  });
   sfx.solve();
 
-  if (DEMO) {
-    setTimeout(() => {
-      demoIdx = (demoIdx + 1) % DEMO_LEVELS.length;
-      gotoLevel(DEMO_LEVELS[demoIdx]);
-    }, 1700);
-    return;
-  }
-
-  let bestText = "";
+  const lines = [];
   if (mode === "campaign") {
     const prev = progress.best[level];
     progress.stars[level] = Math.max(progress.stars[level] || 0, earned);
-    progress.unlocked = Math.max(progress.unlocked, level + 1);
+    if (level === progress.unlocked) progress.unlocked = level + 1;
     progress.best[level] = { m: Math.min(prev?.m ?? Infinity, moves), t: Math.min(prev?.t ?? Infinity, t) };
-    bestText = prev ? `최고 기록 ${progress.best[level].m}번 · ${fmtTime(progress.best[level].t)}` : "첫 클리어!";
-    $("next").textContent = "다음 레벨 →";
+    const best = progress.best[level];
+    if (!prev) lines.push("First clear!");
+    else if (moves < prev.m || t < prev.t) lines.push(`New best! ${best.m} moves · ${fmtTime(best.t)}`);
+    else lines.push(`Best ${best.m} moves · ${fmtTime(best.t)}`);
+    const chapter = chapterOf(level);
+    if (level === chapter.to) lines.push(`${chapter.name} chapter complete`);
+    $("next").textContent = "Next level";
   } else {
     const key = todayKey();
     const prev = progress.daily[key];
@@ -383,20 +466,28 @@ function onSolved() {
       t: Math.min(prev?.t ?? Infinity, t),
       s: Math.max(prev?.s ?? 0, earned),
     };
-    bestText = `오늘의 최고 기록 ${progress.daily[key].m}번 · ${fmtTime(progress.daily[key].t)} · 내일 새 퍼즐`;
-    $("next").textContent = "캠페인으로 →";
+    lines.push(`Today's best ${progress.daily[key].m} moves · ${fmtTime(progress.daily[key].t)}`, "New puzzle tomorrow");
+    $("next").textContent = "Campaign";
   }
+  if (hintUsed) lines.push("Hint used: two stars at most");
   saveProgress();
   $("stars").innerHTML = [1, 2, 3].map((k) => `<span class="${k <= earned ? "" : "off"}">★</span>`).join("");
-  $("result").textContent = `${moves}번 이동 · 기준 ${par} · ${fmtTime(t)}`;
-  $("bestLine").textContent = bestText + (hintUsed ? " · 힌트 사용(최대 별 2개)" : "");
-  setTimeout(() => { if (solved) $("clear").classList.add("show"); }, 600);
+  $("result").textContent = `${moves} moves · par ${par} · ${fmtTime(t)}`;
+  $("bestLine").textContent = lines.join(" · ");
+  setTimeout(() => {
+    if (!solved) return;
+    $("clear").classList.add("show");
+    if (!topSheet()) $("next").focus();
+  }, 600);
 }
 
 function gotoLevel(lv) {
   mode = "campaign";
-  level = DEMO ? lv : Math.max(1, Math.min(lv, progress.unlocked));
-  demoHeld = false;
+  level = isOpen(lv) ? lv : 1;
+  if (progress.last !== level) {
+    progress.last = level;
+    saveProgress();
+  }
   $("clear").classList.remove("show");
   generate(levelConfig(level));
   updateUi();
@@ -414,45 +505,107 @@ function restart() {
   else gotoLevel(level);
 }
 
+// One line above the board: a warning, the lock mode, or a lesson the first time a rule appears.
+function tipText() {
+  if (solved) return "";
+  if (isShorted()) return "Short circuit! Cyan and pink have joined. Break that link.";
+  if (lockMode) return "Lock mode: tap tiles to lock or unlock them.";
+  if (mode !== "campaign" || progress.stars[level]) return "";
+  if (level === 1) {
+    return moves < GUIDE_MOVES
+      ? "Tap the ringed tile to turn it. Join the lines to carry light from the core."
+      : "Keep turning tiles until every one is lit.";
+  }
+  if (level === CHAPTERS[1].from) return "Wrap board: light that leaves one edge comes back in on the opposite edge.";
+  if (level === CHAPTERS[2].from) return "Two cores. Light every tile, but never let cyan and pink join.";
+  if (level === CHAPTERS[3].from) return "Two cores on a wrap board: watch the edges, the colours can meet there too.";
+  return "";
+}
+
 function updateUi() {
   const daily = mode === "daily";
+  const gold = (n) => (n ? ` <b class="gold">${"★".repeat(n)}</b>` : "");
   $("modeCampaign").classList.toggle("on", !daily);
   $("modeDaily").classList.toggle("on", daily);
   if (daily) {
     const rec = progress.daily[todayKey()];
-    $("levelLabel").innerHTML = `오늘 <b>${todayKey().slice(5).replace("-", "/")}</b>${rec ? ` <b>${"★".repeat(rec.s)}</b>` : ""}`;
+    $("levelLabel").innerHTML = `Daily <b>${todayKey().slice(5).replace("-", "/")}</b>${gold(rec?.s)}`;
   } else {
-    $("levelLabel").innerHTML = `레벨 <b>${level}${progress.stars[level] ? ` ${"★".repeat(progress.stars[level])}` : ""}</b>`;
+    $("levelLabel").innerHTML = `Level <b>${level}</b>${gold(progress.stars[level])}`;
   }
+  $("lamps").textContent = `${litLamps()}/${lamps.length}`;
   $("moves").textContent = moves;
   $("par").textContent = par;
   $("time").textContent = fmtTime(elapsedSec());
   $("wrapBadge").hidden = !wrap;
+  $("twinBadge").hidden = !twin;
   $("hints").textContent = hintsLeft;
   $("hint").disabled = solved || hintsLeft <= 0;
   $("undo").disabled = solved || !history.length;
   $("lock").classList.toggle("active", lockMode);
-  $("prev").disabled = daily || level <= 1;
-  $("skip").disabled = daily || level >= progress.unlocked;
-  $("prev").hidden = daily;
-  $("skip").hidden = daily;
-  $("mute").firstChild.textContent = muted ? "소리 꺼짐" : "소리 켜짐";
+  $("prev").disabled = daily || !isOpen(level - 1);
+  $("skip").disabled = daily || !isOpen(level + 1);
+  $("mute").textContent = muted ? "Sound off" : "Sound on";
+  const tip = tipText();
+  $("tip").hidden = !tip;
+  $("tip").textContent = tip;
+  $("tip").classList.toggle("warn", isShorted());
+}
+
+// ---------- sheets ----------
+const SHEETS = ["help", "levels", "start"]; // topmost first
+function topSheet() { return SHEETS.find((id) => $(id).classList.contains("show")); }
+function openSheet(id, focusId) {
+  $(id).classList.add("show");
+  // Focus the main button for keyboard players, but keep a long sheet at its top.
+  $(focusId).focus({ preventScroll: true });
+  $(id).scrollTop = 0;
+}
+function closeSheet(id) {
+  $(id).classList.remove("show");
+  document.activeElement?.blur();
+}
+
+function showStart() {
+  const stars = totalStars();
+  const today = progress.daily[todayKey()];
+  $("play").textContent = stars ? `Continue · Level ${level}` : "Play";
+  $("startStats").textContent = stars ? `${stars} ★ collected` : "";
+  $("playDaily").textContent = today ? `Daily puzzle ${"★".repeat(today.s)}` : "Daily puzzle";
+  openSheet("start", "play");
 }
 
 function showLevels() {
-  const count = Math.max(20, Math.ceil((progress.unlocked + 2) / 5) * 5);
-  const grid = $("levelGrid");
-  grid.innerHTML = "";
-  for (let lv = 1; lv <= count; lv++) {
-    const b = document.createElement("button");
-    const st = progress.stars[lv] || 0;
-    const cfg = levelConfig(lv);
-    b.innerHTML = `<span>${lv}</span><small>${st ? "★".repeat(st) : cfg.wrap ? '<span class="w">WRAP</span>' : `${cfg.size}×${cfg.size}`}</small>`;
-    b.disabled = lv > progress.unlocked;
-    b.addEventListener("click", () => { $("levels").classList.remove("show"); gotoLevel(lv); });
-    grid.appendChild(b);
+  const list = $("levelList");
+  list.innerHTML = "";
+  for (const c of CHAPTERS) {
+    // The last chapter has no end: show a little more of it each time its last shown level is cleared.
+    let end = c.to;
+    if (end === Infinity) {
+      end = c.from + 9;
+      while (progress.stars[end]) end += 5;
+    }
+    let got = 0;
+    for (let lv = c.from; lv <= end; lv++) got += progress.stars[lv] || 0;
+    const head = document.createElement("div");
+    head.className = "chapter";
+    head.innerHTML = `<span><b>${c.name}</b> ${c.note}</span><span>${got} ★</span>`;
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    for (let lv = c.from; lv <= end; lv++) {
+      const b = document.createElement("button");
+      const st = progress.stars[lv] || 0;
+      const cfg = levelConfig(lv);
+      b.innerHTML = `<span>${lv}</span><small class="${st ? "gold" : ""}">${st ? "★".repeat(st) : `${cfg.size}×${cfg.size}`}</small>`;
+      b.disabled = !isOpen(lv);
+      if (lv === level && mode === "campaign") b.classList.add("primary");
+      b.addEventListener("click", () => { closeSheet("levels"); gotoLevel(lv); });
+      grid.appendChild(b);
+    }
+    list.append(head, grid);
   }
-  $("levels").classList.add("show");
+  openSheet("levels", "closeLevels");
+  list.querySelector(".grid .primary")?.scrollIntoView({ block: "center" });
 }
 
 // ---------- input ----------
@@ -465,80 +618,98 @@ function cellAt(e) {
   if (x < 0 || y < 0 || x >= size || y >= size) return -1;
   return y * size + x;
 }
+function cancelPress() {
+  if (!press) return;
+  clearTimeout(press.timer);
+  press = null;
+}
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (DEMO) return;
   const i = cellAt(e);
   if (i < 0) return;
+  keyboardActive = false;
   if (e.button === 1) { e.preventDefault(); toggleLock(i); return; }
   if (e.button === 2 || e.shiftKey) { if (lockMode) toggleLock(i); else rotate(i, true); return; }
   // Left click / tap rotates on release so a long press can lock instead.
-  press = { i, timer: setTimeout(() => { if (press) { toggleLock(press.i); press = null; } }, 450) };
+  cancelPress();
+  press = { i, timer: setTimeout(() => { if (press) { toggleLock(press.i); press = null; } }, LONG_PRESS_MS) };
 });
 addEventListener("pointerup", (e) => {
   if (!press) return;
-  clearTimeout(press.timer);
   const i = press.i;
-  press = null;
+  cancelPress();
   if (cellAt(e) !== i) return;
   if (lockMode) toggleLock(i);
   else rotate(i, false);
 });
-canvas.addEventListener("pointerleave", () => { if (press) { clearTimeout(press.timer); press = null; } });
+addEventListener("pointercancel", cancelPress);
+canvas.addEventListener("pointerleave", cancelPress);
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
-$("next").addEventListener("click", () => (mode === "daily" ? gotoLevel(progress.unlocked) : gotoLevel(level + 1)));
-$("prev").addEventListener("click", () => gotoLevel(level - 1));
-$("skip").addEventListener("click", () => gotoLevel(level + 1));
-$("reset").addEventListener("click", restart);
-$("undo").addEventListener("click", undo);
-$("hint").addEventListener("click", hint);
-$("lock").addEventListener("click", () => { lockMode = !lockMode; updateUi(); });
-$("levelsBtn").addEventListener("click", showLevels);
-$("closeLevels").addEventListener("click", () => $("levels").classList.remove("show"));
-$("modeCampaign").addEventListener("click", () => { if (mode !== "campaign") gotoLevel(progress.unlocked); });
-$("modeDaily").addEventListener("click", () => { if (mode !== "daily") gotoDaily(); });
-$("mute").addEventListener("click", toggleMute);
-
+function toggleLockMode() { lockMode = !lockMode; updateUi(); }
 function toggleMute() {
   muted = !muted;
   try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch { /* ignore */ }
   updateUi();
 }
 
+$("next").addEventListener("click", () => gotoLevel(mode === "daily" ? level : level + 1));
+$("retry").addEventListener("click", restart);
+$("prev").addEventListener("click", () => gotoLevel(level - 1));
+$("skip").addEventListener("click", () => gotoLevel(level + 1));
+$("reset").addEventListener("click", restart);
+$("undo").addEventListener("click", undo);
+$("hint").addEventListener("click", hint);
+$("lock").addEventListener("click", toggleLockMode);
+$("mute").addEventListener("click", toggleMute);
+$("levelsBtn").addEventListener("click", showLevels);
+$("closeLevels").addEventListener("click", () => closeSheet("levels"));
+$("helpBtn").addEventListener("click", () => openSheet("help", "closeHelp"));
+$("startHelp").addEventListener("click", () => openSheet("help", "closeHelp"));
+$("closeHelp").addEventListener("click", () => closeSheet("help"));
+$("play").addEventListener("click", () => closeSheet("start"));
+$("playDaily").addEventListener("click", () => { closeSheet("start"); gotoDaily(); });
+$("modeCampaign").addEventListener("click", () => { if (mode !== "campaign") gotoLevel(level); });
+$("modeDaily").addEventListener("click", () => { if (mode !== "daily") gotoDaily(); });
+
+const KEY_MOVES = {
+  arrowup: DIRS[0], w: DIRS[0], arrowright: DIRS[1], d: DIRS[1],
+  arrowdown: DIRS[2], s: DIRS[2], arrowleft: DIRS[3], a: DIRS[3],
+};
+
+// The cursor stops at solid edges and crosses the edge of a wrap board, as the light does.
+function moveCursor(d) {
+  document.activeElement?.blur();
+  if (keyboardActive) {
+    const j = neighbor(cursor, d);
+    if (j >= 0) cursor = j;
+  }
+  keyboardActive = true;
+}
+
 addEventListener("keydown", (e) => {
-  if (DEMO) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k === "escape") { $("levels").classList.remove("show"); return; }
-  if (k === "r") restart();
+  const sheet = topSheet();
+  if (k === "escape") { if (sheet) closeSheet(sheet); return; }
+  if (sheet) return; // a sheet is driven by its own focused buttons
+  const onButton = e.target instanceof HTMLButtonElement;
+  if (KEY_MOVES[k]) {
+    e.preventDefault();
+    if (!solved) moveCursor(KEY_MOVES[k]);
+  } else if ((k === " " || k === "enter") && !onButton) {
+    e.preventDefault();
+    if (solved) $("next").click();
+    else if (!keyboardActive) keyboardActive = true;
+    else if (lockMode) toggleLock(cursor);
+    else rotate(cursor, e.shiftKey);
+  } else if (k === "x") { if (keyboardActive) toggleLock(cursor); }
+  else if (k === "r") restart();
   else if (k === "z") undo();
   else if (k === "h") hint();
-  else if (k === "l") { lockMode = !lockMode; updateUi(); }
+  else if (k === "l") toggleLockMode();
   else if (k === "m") toggleMute();
-  else if (e.key === "Enter" && solved) $("next").click();
 });
-
-// ---------- demo autopilot ----------
-// Rotates wrong tiles toward the solution, nearest to the core first, so the light visibly spreads.
-function demoStep(dt) {
-  if (solved) return;
-  demoT -= dt;
-  if (demoT > 0) return;
-  demoT = 0.15;
-  // Pause once at ~70% lit, like a player taking a look; it also gives the recorder a still frame.
-  if (!demoHeld && powered.filter(Boolean).length / powered.length >= 0.7) {
-    demoHeld = true;
-    demoT = 0.9;
-    return;
-  }
-  let pick = -1;
-  for (let i = 0; i < tiles.length; i++) {
-    if (tiles[i] === solution[i]) continue;
-    if (pick < 0 || solDepth[i] < solDepth[pick]) pick = i;
-  }
-  if (pick < 0) return;
-  rotate(pick, cwTurns(tiles[pick], solution[pick]) > 2);
-}
 
 // ---------- rendering ----------
 function roundRect(x, y, w, h, r) {
@@ -558,9 +729,10 @@ function drawTile(i, now, phase) {
   const cx = x + cell / 2;
   const cy = y + cell / 2;
   const on = powered[i];
+  const light = on ? LIGHTS[owner[i]] : null;
   const pad = cell * 0.05;
 
-  ctx.fillStyle = on ? "#18203d" : "#151a2e";
+  ctx.fillStyle = on ? light.tile : "#151a2e";
   roundRect(x + pad, y + pad, cell - pad * 2, cell - pad * 2, cell * 0.12);
   ctx.fill();
   if (flash[i] > 0) {
@@ -583,11 +755,13 @@ function drawTile(i, now, phase) {
   ctx.rotate(spin[i]);
   const len = cell / 2;
   const lw = Math.max(4, cell * 0.14);
-  const color = on ? `rgba(125,249,255,${0.75 + 0.25 * glow[i]})` : "#3a4166";
+  let color = "#3a4166";
+  if (on) color = `rgba(${light.rgb},${0.75 + 0.25 * glow[i]})`;
+  else if (owner[i] === SHORT) color = `rgba(255,96,96,${0.55 + 0.35 * Math.sin(now / 45 + i)})`;
   ctx.lineCap = "round";
   ctx.strokeStyle = color;
   ctx.lineWidth = lw;
-  if (on) { ctx.shadowColor = "#7df9ff"; ctx.shadowBlur = 10 + 10 * glow[i]; }
+  if (on) { ctx.shadowColor = light.hex; ctx.shadowBlur = 10 + 10 * glow[i]; }
   ctx.beginPath();
   for (const d of DIRS) {
     if (!(tiles[i] & d.bit)) continue;
@@ -596,12 +770,12 @@ function drawTile(i, now, phase) {
   }
   ctx.stroke();
 
-  const degree = degreeOf(tiles[i]);
-  if (i === src) {
+  const coreId = cores.indexOf(i);
+  if (coreId >= 0) {
     const pulse = 1 + 0.06 * Math.sin(now / 250);
-    ctx.shadowColor = "#ffb347";
+    ctx.shadowColor = LIGHTS[coreId].core;
     ctx.shadowBlur = 24;
-    ctx.fillStyle = "#ffb347";
+    ctx.fillStyle = LIGHTS[coreId].core;
     ctx.beginPath();
     for (let k = 0; k < 6; k++) {
       const a = (k / 6) * Math.PI * 2 + Math.PI / 6;
@@ -609,20 +783,20 @@ function drawTile(i, now, phase) {
     }
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = "#fff3d6";
+    ctx.fillStyle = LIGHTS[coreId].coreDot;
     ctx.beginPath();
     ctx.arc(0, 0, cell * 0.09, 0, Math.PI * 2);
     ctx.fill();
-  } else if (degree === 1) {
-    ctx.shadowColor = on ? "#ffe066" : "transparent";
+  } else if (degreeOf(tiles[i]) === 1) {
+    ctx.shadowColor = on ? light.lamp : "transparent";
     ctx.shadowBlur = on ? 22 : 0;
-    ctx.fillStyle = on ? "#ffe066" : "#2a2f4a";
+    ctx.fillStyle = on ? light.lamp : "#2a2f4a";
     ctx.beginPath();
     ctx.arc(0, 0, cell * 0.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = on ? "#fff7c2" : "#4a5178";
+    ctx.strokeStyle = on ? light.lampEdge : "#4a5178";
     ctx.stroke();
   } else {
     ctx.fillStyle = color;
@@ -675,24 +849,28 @@ function drawWrapEdges(now) {
   ctx.restore();
 }
 
-function drawDemoClear(now) {
-  if (!DEMO || !solved) return;
-  const t = (now - solvedAt) / 1000;
-  const a = Math.min(1, t * 3) * Math.min(1, Math.max(0, (1.6 - t) * 4));
+// A ring around one tile: gold and pulsing for the tutorial, white for the keyboard cursor.
+function drawRing(i, now, tutorial) {
+  const cell = S / size;
+  const [cx, cy] = tileCenter(i);
   ctx.save();
-  ctx.globalAlpha = a;
-  ctx.fillStyle = "rgba(8,10,22,0.55)";
-  ctx.fillRect(0, 0, S, S);
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.shadowColor = "rgba(255,224,102,0.7)";
-  ctx.shadowBlur = 24;
-  ctx.fillStyle = "#ffe066";
-  const scale = 1 + 0.15 * Math.max(0, 1 - t * 4);
-  ctx.font = `bold ${Math.round(56 * scale)}px system-ui, sans-serif`;
-  ctx.fillText("CLEAR!", S / 2, S / 2 - 24);
-  ctx.font = "bold 44px system-ui, sans-serif";
-  ctx.fillText("★".repeat(earned) + "☆".repeat(3 - earned), S / 2, S / 2 + 36);
+  ctx.lineWidth = 3;
+  if (tutorial) {
+    const beat = (now / 900) % 1;
+    ctx.strokeStyle = `rgba(255,224,102,${1 - beat})`;
+    ctx.beginPath();
+    ctx.arc(cx, cy, cell * (0.3 + 0.25 * beat), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "#ffe066";
+    ctx.beginPath();
+    ctx.arc(cx, cy, cell * 0.44, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    const pad = cell * 0.05;
+    ctx.strokeStyle = "#ffffff";
+    roundRect(cx - cell / 2 + pad, cy - cell / 2 + pad, cell - pad * 2, cell - pad * 2, cell * 0.12);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -700,7 +878,6 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
-  if (DEMO) demoStep(dt);
   const n = size * size;
   for (let i = 0; i < n; i++) {
     spin[i] *= Math.pow(0.0005, dt); // ease the rotation animation toward 0
@@ -717,11 +894,28 @@ function frame(now) {
     p.life -= dt;
   }
   sparks = sparks.filter((p) => p.life > 0);
+  for (const r of ripples) r.t += dt;
+  ripples = ripples.filter((r) => r.t < 1);
+  shake = Math.max(0, shake - dt);
 
   ctx.clearRect(0, 0, S, S);
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random() - 0.5) * 30 * shake, (Math.random() - 0.5) * 30 * shake);
   const phase = (now / 700) % 1;
   for (let i = 0; i < n; i++) drawTile(i, now, phase);
   drawWrapEdges(now);
+  if (guiding()) {
+    const pick = nextWrongTile();
+    if (pick >= 0) drawRing(pick, now, true);
+  }
+  if (keyboardActive && !solved) drawRing(cursor, now, false);
+  for (const r of ripples) {
+    ctx.strokeStyle = `rgba(${r.rgb},${(1 - r.t) * 0.8})`;
+    ctx.lineWidth = 6 * (1 - r.t) + 1;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, r.t * S, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   for (const p of sparks) {
     ctx.globalAlpha = Math.min(1, p.life * 2);
     ctx.fillStyle = p.color;
@@ -729,23 +923,12 @@ function frame(now) {
     ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.globalAlpha = 1;
-  drawDemoClear(now);
+  ctx.restore();
   if (timeStart && !solved) $("time").textContent = fmtTime(elapsedSec());
   requestAnimationFrame(frame);
 }
 
-// Read-only hook for the trailer recorder (tools/capture).
-window.lumen = {
-  canvas,
-  info: () => ({
-    mode, level, size, wrap, moves, par, solved, earned,
-    lit: powered.filter(Boolean).length,
-    total: size * size,
-    calm: spin.every((s) => Math.abs(s) < 0.01),
-  }),
-};
-
-if (DEMO) gotoLevel(DEMO_LEVELS[0]);
-else gotoLevel(level);
+gotoLevel(level);
+layout();
+showStart();
 requestAnimationFrame(frame);
