@@ -1,50 +1,40 @@
 # Lumen Link
 
-타일을 회전시켜 중앙 코어의 빛을 모든 타일에 연결하는 퍼즐 웹게임입니다. 레벨마다 시드 기반으로 퍼즐이 생성되어 끝없이 이어지고, 기준 이동 수 이내로 풀면 별 3개를 받습니다. 진행 상황은 브라우저에 저장됩니다.
+A light-routing puzzle for the browser. Every tile holds a piece of a line; turn the tiles until the light of the core reaches every lamp and the whole board glows. Boards are built from the level number, so the campaign never runs out: plain boards first, then boards whose edges wrap around, then boards with two cores whose colours must never touch. A new daily puzzle appears each day. Playable by touch, mouse or keyboard, upright or sideways.
 
-![Lumen Link v2](video/cover.png)
+## How to play
 
-## 조작
+- Tap or click a tile to turn it a quarter turn. The board is clear when every tile is lit.
+- Hold a tile to lock it, or switch on **Lock** and tap. Locked tiles do not turn.
+- **Undo** takes back a move. **Hint** (three per level) places one tile for you and caps the level at two stars.
+- Stars: three for finishing within par, two within one and a half times par, one otherwise.
+- **Wrap** boards (dashed border): light that leaves one edge comes back in on the opposite edge.
+- **Twin** boards: two cores, cyan and pink. If the two colours join, that is a short circuit and both go dark.
+- Mouse: right click or Shift+click turns the other way, middle click locks.
+- Keyboard: arrows or WASD move, Space turns (Shift+Space the other way), `X` locks, `Z` undo, `H` hint, `L` lock mode, `R` restart, `M` sound, Enter goes to the next level.
 
-| 입력 | 동작 |
-| --- | --- |
-| 클릭 / 탭 | 타일 시계 방향 회전 |
-| 우클릭 / Shift+클릭 | 반시계 방향 회전 |
-| 길게 누르기 / 가운데 클릭 | 타일 잠금·해제 (잠긴 타일은 회전하지 않음) |
-| L | 잠금 모드: 누르는 타일을 잠금·해제 |
-| Z | 되돌리기 |
-| H | 힌트 (레벨당 3번) |
-| R | 현재 레벨 처음부터 |
-| M | 소리 켜기/끄기 |
-| Enter | (클리어 후) 다음 레벨 |
+Stars, best moves and times are kept in the browser's `localStorage`.
 
-## 규칙
+## Run it locally
 
-- 모든 타일에 빛이 들어오면 클리어입니다. 끝이 하나뿐인 타일은 램프입니다.
-- 4×4에서 시작해 3레벨마다 한 칸씩 커져 8×8까지 커집니다.
-- 레벨 16부터는 **WRAP 보드**입니다. 가장자리가 반대편과 이어지며, 5×5부터 다시 커집니다.
-- 기준 이동 수 이하: 별 3개 · 1.5배 이하: 별 2개 · 그 외: 별 1개. 힌트를 쓰면 최대 별 2개입니다.
+Open `game/index.html` in a browser, or serve the folder:
 
-## v2 변경 사항
-
-- **되돌리기·힌트·타일 잠금**: 힌트는 코어에서 가장 가까운 틀린 타일을 정답 방향으로 돌리고 잠급니다.
-- **WRAP 보드**: 레벨 16부터 가장자리가 반대편과 이어지는 새 퍼즐입니다. 움직이는 점선 테두리와 배지로 표시합니다.
-- **오늘의 퍼즐**: 날짜마다 바뀌는 6×6 WRAP 퍼즐이며, 그날의 최고 기록을 저장합니다.
-- **기록**: 첫 회전부터 타이머를 재고, 레벨별 최고 이동 수와 시간을 저장합니다.
-- **레벨 선택**: 별, 크기, WRAP 여부를 한눈에 볼 수 있습니다.
-- **연출**: 연결된 경로를 따라 코어에서 빛 알갱이가 흐르고, 새로 연결된 타일이 번쩍이며, 램프가 켜질 때와 클리어할 때 불꽃이 튑니다.
-- **효과음**: Web Audio로 만든 회전·연결·램프·클리어 소리입니다. 음소거 설정은 저장됩니다.
-- 기존 1~15레벨 퍼즐과 저장 데이터는 그대로 유지됩니다.
-
-## 커버와 영상
-
-- `video/cover.png`: 1280×720 커버 이미지
-- `video/gameplay.mp4`: 1280×720, 10초, 소리 없음, 약 2.6MB
-
-다시 만들려면 macOS에서 Google Chrome이 설치된 상태로 아래 명령을 실행합니다. 헤드리스 Chrome이 `?demo` 자동 풀이 화면을 녹화해 `video/`에 저장합니다.
-
-```bash
-node tools/capture/record.mjs
+```
+cd game
+python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-게임 자체는 빌드 과정 없이 `index.html`을 브라우저로 열면 바로 실행됩니다.
+## Files
+
+| Path | What it is |
+|---|---|
+| `game/` | The game: `index.html`, `style.css`, `game.js`. One canvas, sound made with Web Audio, no build step, no outside requests |
+| `media/cover.png` | The cover image, 1280×720 |
+| `media/gameplay.mp4` | A 10-second preview video, 1280×720 |
+| `RECIPE.md` | How the game was made |
+
+## Forkomos
+
+This game is made for [Forkomos](http://heeon-macbookair.tail19d071.ts.net:3100/), a place to publish browser games made with AI tools, play them, and fork them. It follows the layout of the [Forkomos starter template](https://github.com/HeewonChae/forkomos-starter), and the [creator docs](http://heeon-macbookair.tail19d071.ts.net:3100/docs) explain how to publish your own.
+
+The code is released under the MIT License (see `LICENSE`).

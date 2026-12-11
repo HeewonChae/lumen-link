@@ -1,15 +1,45 @@
-Tools and models
+## Tools
 
-* Tool: Claude Code 2.1.332 (Claude desktop app 18.19841.1, Code tab)
-* Model: Claude Opus 5.5 (`claude-opus-5-5`)
+Claude Code with Claude Opus 5.5 built the first two versions; Claude Code with Claude Fable 5.2 added the twin-core boards, the chapters, the window-filling layout and keyboard play. Headless Chrome driven by Playwright was used to play-test it and to render the cover.
 
-Prompts
-Write the prompts you used, in order. Add a line each time you change the game.
+## Concept
 
-1. Start from the Lumen Link starter template.
-2. 타일을 회전시켜 중앙 코어의 빛을 모든 타일에 연결하는 퍼즐 웹게임을 만들어줘. 빌드 도구 없이 `index.html`과 `game.js`만 쓰고, 보드는 캔버스 560×560에 Retina 선명도(devicePixelRatio, 최대 2)로 그려줘. 각 타일은 N/E/S/W 4비트 마스크로 표현하고, 레벨 번호를 시드로 쓰는 RNG로 코어에서 시작하는 랜덤 신장 트리를 만들어 항상 풀 수 있게 한 뒤 타일을 무작위로 돌려 섞어줘. 기준 이동 수는 각 타일을 정답 방향으로 돌리는 최소 회전 수의 합으로 하고, 기준 이하 별 3개 · 1.5배 이하 별 2개 · 그 외 별 1개를 줘. 4×4에서 시작해 3레벨마다 한 칸씩 커져 최대 8×8, 진행 상황은 localStorage에 저장해줘. 클릭은 시계 방향, 우클릭·Shift+클릭은 반시계 방향, R은 다시 시작이야.
-3. v2로 업그레이드해줘. 기존 1~15레벨 퍼즐과 저장 데이터는 그대로 유지해야 해. 되돌리기(Z), 힌트(H, 레벨당 3번, 코어에서 가장 가까운 틀린 타일을 정답으로 돌리고 잠그며 사용 시 별 최대 2개), 타일 잠금(길게 누르기·가운데 클릭·잠금 모드 L)을 추가해줘. 첫 회전부터 타이머를 재고 레벨별 최고 이동 수·시간을 저장해 클리어 화면에 보여줘.
-4. 퍼즐을 확장해줘. 레벨 16부터는 가장자리가 반대편과 이어지는 WRAP 보드(5×5부터 다시 커짐)로 만들고, 보드 테두리에 움직이는 점선과 WRAP 배지로 알려줘. 날짜를 시드로 매일 바뀌는 6×6 WRAP '오늘의 퍼즐' 탭을 만들고 그날의 최고 기록을 저장해줘. 별과 크기·WRAP 여부가 보이는 레벨 선택 화면도 추가해줘.
-5. 손맛을 다듬어줘. 연결된 경로를 따라 코어에서 바깥쪽으로 빛 알갱이가 흐르게 하고, 새로 연결된 타일은 번쩍이고 램프가 켜질 때 불꽃이 튀게 해줘. 회전·연결(연결 비율에 따라 음 높이 상승)·램프·클리어 효과음을 Web Audio로 만들고 M으로 음소거를 저장해줘.
-6. `?demo&levels=5,16,8` 쿼리로 정해진 레벨들을 자동으로 푸는 데모 모드를 만들어줘. 코어에서 가까운 틀린 타일부터 하나씩 돌리고, 70% 정도 연결되면 잠깐 멈췄다가, 클리어하면 캔버스에 CLEAR와 별을 띄운 뒤 다음 레벨로 넘어가게 해줘. 데모는 저장도 소리도 하지 않아야 해.
-7. 게임 커버와 홍보 영상을 `video/` 폴더에 만들어줘. 1280×720 화면 왼쪽에 제목과 기능 소개, 오른쪽에 레벨·이동 수·연결 진행 막대가 붙은 데모 보드를 배치하고, 일반 보드와 WRAP 보드가 차례로 풀리는 10초짜리 무음 MP4(5MB 이하)와 WRAP 보드 장면의 커버 PNG를 헤드리스 Chrome으로 녹화하는 스크립트를 `tools/capture/`에 넣어줘.
+A calm puzzle about carrying light. Every tile holds a piece of a line, the core in the middle is the only source, and turning tiles joins the pieces until the light has reached every lamp and the whole board glows. There is no timer pressure and nothing can be lost: a move is one tap, and any move can be taken back.
+
+The feeling it goes for is a dark board coming alive. Light visibly flows outward from the core in small pulses, each newly lit lamp rings one note higher than the last, and the final tile sets off a wave across the board. The player should be able to tell how close they are by looking and listening, without reading a number.
+
+## Ideas
+
+The puzzle is the old "rotate the pipes" idea with light instead of water. What makes this version its own is how the rule is bent twice. On a wrap board the edges are joined to the opposite side, so the tidy trick of solving the border first stops working. On a twin board there are two cores, cyan and pink, and the two colours must never join: if they do, that whole network short-circuits and goes dark. The second rule turned out to be the better one, because it makes a wrong move visible and loud instead of quietly leaving a tile unlit.
+
+Things that were tried or decided along the way:
+
+- Boards come from a seeded random generator, not from hand-made levels. The level number is the seed, so everyone gets the same board and the campaign has no end.
+- Par is the fewest turns that solve the scramble. Three stars for meeting it keeps the goal honest: there is no need to rush, only to avoid turning tiles you did not have to.
+- A hint places one tile and locks it, at the price of the third star. It fixes one tile and not the whole board, so there is still a puzzle left afterwards.
+- Locking tiles was added for the large boards, where the hard part is remembering which tiles you already trust.
+- The first version unlocked levels strictly in order, which put the wrap boards fifteen levels away. Now the first level of each chapter is open from the start, and the rest of a chapter opens one level at a time.
+- An automatic demo mode and a script that recorded a trailer from it used to live in the repository. They were removed: they were tooling, not game.
+- The first level teaches inside the board instead of on a lesson screen: a ring marks a tile to tap for the first three moves, and one line of text above the board names each new rule the first time it appears.
+
+What could come next: tiles that turn together, lamps that need a named colour, and a way to share a daily result.
+
+## Game flow
+
+The game opens on a title screen with Play, the daily puzzle and a short "How to play". The first level is a 4×4 board; for the first three moves a ring marks a tile worth turning. Tapping a tile turns it a quarter turn, holding it locks it. The stats above the board count lit lamps, moves against par, and time from the first move.
+
+When every tile is lit, the clear screen shows one to three stars, the moves and time, and whether it was a new best. From there the player retries for a better score or goes on.
+
+The campaign has four chapters. Classic (levels 1 to 15) grows from 4×4 to 8×8, one size every three levels. Wrap (16 to 27) starts again at 5×5 with joined edges. Twin cores (28 to 39) starts at 5×5 with two cores. Twin wrap (from 40) combines both and never ends, staying at 8×8 once it gets there. The daily puzzle is a 6×6 wrap board seeded by the date, with its own best score.
+
+## Implementation tips
+
+- **A tile is four bits.** North, east, south and west are bits 1, 2, 4 and 8, so turning a tile clockwise is a one-step bit rotation (`rotCW`). Everything else reads these masks.
+- **Boards are spanning trees.** `generate()` grows a random tree from the core until it covers the board, so there is always a solution and no loops. Twin boards grow two trees at once from two cores. Each core is given one arm before the random growth starts; without that, one tree can wall in the other core and leave it with no arms at all.
+- **Why "all lit" is enough.** The tiles of a tree have exactly as many arms as the tree needs, so if every tile is lit, every arm is in use and nothing dangles. On a twin board the same count means two separate trees: there are not enough arms to light everything and also join the colours. That is why the win test is only `powered.every(Boolean)`, and why other solutions than the generated one are accepted.
+- **Light is a breadth-first search.** `computePower()` runs from each core and records who lights each tile (`owner`), how far it is, and which arm leads back. If the first core's search reaches the second core, its whole network is marked `SHORT` and counts as dark. The arm that leads back is what lets the pulses flow outward.
+- **Do not change the seeds of old levels.** `levelConfig()` gives levels below 28 the same size and seed they have always had, and the order of random calls in `generate()` for single-core boards is unchanged, so saved stars still belong to the same boards. New kinds of board should go after the existing ones.
+- **Filling the window.** The page is a fixed, non-scrolling layout: a column when the window is upright, and the board beside a side column when it is wider than tall (`min-aspect-ratio` in `style.css`). `layout()` makes the board the largest square that fits and resizes the canvas to real pixels, while drawing always uses a 560-unit square. A `ResizeObserver` is needed as well as `resize`, because the board's room also changes when the tip line appears.
+- **Tap, hold and click share one path.** A press starts a timer; release before 450 ms turns the tile, the timer firing locks it. The canvas has `touch-action: none` so a hold does not scroll or zoom the page.
+- **Sound.** Every sound is an oscillator made in `beep()`. The audio context is created by the first sound, which can only follow a tap, click or key press, so browsers do not block it. Lamp notes come from a five-note scale indexed by how many lamps are lit.
+- **Saving.** One `localStorage` key holds stars, best scores, the daily results and the last level played; reads and writes are wrapped in `try/catch` so the game still runs where storage is blocked.
