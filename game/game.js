@@ -17,7 +17,7 @@ const CHAPTERS = [
   { name: "Classic", from: 1, to: 15, note: "One core, solid edges" },
   { name: "Wrap", from: 16, to: 27, note: "Edges join the opposite side" },
   { name: "Twin cores", from: 28, to: 39, note: "Two colours that must not touch" },
-  { name: "Twin wrap", from: 40, to: Infinity, note: "Both at once, without end" },
+  { name: "Twin wrap", from: 40, to: Infinity, note: "Both at once, up to level 99,999" },
 ];
 
 // One entry per core: the colour of its light, of the core itself and of the lamps it lights.
@@ -63,9 +63,8 @@ new ResizeObserver(layout).observe($("stage"));
 
 // ---------- persistence ----------
 const SAVE_VERSION = 1;
-// Keeps level seeds inside 32 bits and bounds the level numbers an edited save can bring in.
+// The last level, so the level numbers an edited save can bring in stay bounded.
 const MAX_LEVEL = 99999;
-const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const entriesOf = (v) => (isRecord(v) ? Object.entries(v) : []);
 const isLevel = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_LEVEL;
@@ -73,6 +72,8 @@ const isLevel = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_LEVEL;
 const isLevelKey = (k) => isLevel(Number(k)) && String(Number(k)) === k;
 const isStars = (s) => Number.isInteger(s) && s >= 1 && s <= 3;
 const isScore = (r) => isRecord(r) && Number.isInteger(r.m) && r.m >= 0 && Number.isFinite(r.t) && r.t >= 0;
+// Times are kept to a tenth of a second so the save stays small.
+const tenths = (sec) => Math.round(sec * 10) / 10;
 
 function freshProgress() {
   return { v: SAVE_VERSION, unlocked: 1, last: 1, stars: {}, best: {}, daily: {} };
@@ -86,10 +87,10 @@ function readSave(raw) {
   if (isLevel(raw.unlocked)) p.unlocked = raw.unlocked;
   p.last = isLevel(raw.last) ? raw.last : p.unlocked;
   for (const [k, s] of entriesOf(raw.stars)) if (isLevelKey(k) && isStars(s)) p.stars[k] = s;
-  for (const [k, r] of entriesOf(raw.best)) if (isLevelKey(k) && isScore(r)) p.best[k] = { m: r.m, t: r.t };
-  for (const [k, r] of entriesOf(raw.daily)) {
-    if (DATE_KEY.test(k) && isScore(r) && isStars(r.s)) p.daily[k] = { m: r.m, t: r.t, s: r.s };
-  }
+  for (const [k, r] of entriesOf(raw.best)) if (isLevelKey(k) && isScore(r)) p.best[k] = { m: r.m, t: tenths(r.t) };
+  // Only today's daily result is ever read.
+  const today = isRecord(raw.daily) ? raw.daily[todayKey()] : undefined;
+  if (isScore(today) && isStars(today.s)) p.daily[todayKey()] = { m: today.m, t: tenths(today.t), s: today.s };
   return p;
 }
 
@@ -177,7 +178,6 @@ let size, wrap, twin, cores, lamps, solution, solDepth, tiles, locked, spin, glo
 let owner, powered, dist, parentDir; // owner: -1 dark, 0 or 1 the core that lights the tile, SHORT
 let moves, par, solved, history, hintsLeft, hintUsed, timeStart, timeEnd, earned;
 let lockMode = false;
-let loading = true; // the save is still loading behind the start sheet
 let sparks = [];
 let ripples = [];
 let shake = 0;
@@ -475,7 +475,7 @@ function onSolved() {
   timeEnd = performance.now();
   if (!timeStart) timeStart = timeEnd;
   earned = starsFor(moves);
-  const t = elapsedSec();
+  const t = tenths(elapsedSec());
   for (const i of lamps) burst(i, LIGHTS[owner[i]].lamp, 10, 1.4);
   cores.forEach((c, id) => {
     burst(c, LIGHTS[id].core, 30, 2);
@@ -488,7 +488,7 @@ function onSolved() {
   if (mode === "campaign") {
     const prev = progress.best[level];
     progress.stars[level] = Math.max(progress.stars[level] || 0, earned);
-    if (level === progress.unlocked) progress.unlocked = level + 1;
+    if (level === progress.unlocked && isLevel(level + 1)) progress.unlocked = level + 1;
     progress.best[level] = { m: Math.min(prev?.m ?? Infinity, moves), t: Math.min(prev?.t ?? Infinity, t) };
     const best = progress.best[level];
     if (!prev) lines.push("First clear!");
@@ -500,10 +500,13 @@ function onSolved() {
   } else {
     const key = todayKey();
     const prev = progress.daily[key];
-    progress.daily[key] = {
-      m: Math.min(prev?.m ?? Infinity, moves),
-      t: Math.min(prev?.t ?? Infinity, t),
-      s: Math.max(prev?.s ?? 0, earned),
+    // Replacing the whole object drops the days before, which are never read.
+    progress.daily = {
+      [key]: {
+        m: Math.min(prev?.m ?? Infinity, moves),
+        t: Math.min(prev?.t ?? Infinity, t),
+        s: Math.max(prev?.s ?? 0, earned),
+      },
     };
     lines.push(`Today's best ${progress.daily[key].m} moves · ${fmtTime(progress.daily[key].t)}`, "New puzzle tomorrow");
     $("next").textContent = "Campaign";
@@ -611,9 +614,10 @@ function showStart() {
   $("play").textContent = stars ? `Continue · Level ${level}` : "Play";
   $("startStats").textContent = stars ? `${stars} ★ collected` : "";
   $("playDaily").textContent = today ? `Daily puzzle ${"★".repeat(today.s)}` : "Daily puzzle";
-  // The start sheet is already open. Show its buttons without moving focus: the site's frame
-  // refuses focus() that does not follow a tap or key press.
   for (const id of ["play", "playDaily", "startHelp"]) $(id).hidden = false;
+  // The start sheet is already open. A frame (the site's player) refuses focus() that does not
+  // follow a tap or key press, so only a page of its own focuses Play.
+  if (window.top === window) $("play").focus({ preventScroll: true });
 }
 
 function showLevels() {
@@ -732,7 +736,7 @@ addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   const sheet = topSheet();
-  if (k === "escape") { if (sheet && !loading) closeSheet(sheet); return; }
+  if (k === "escape") { if (sheet && !$("app").inert) closeSheet(sheet); return; }
   if (sheet) return; // a sheet is driven by its own focused buttons
   const onButton = e.target instanceof HTMLButtonElement;
   if (KEY_MOVES[k]) {
@@ -969,12 +973,13 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// The start sheet covers the board until the save has loaded, so nothing can be played or saved
-// over it before then. No timeout on the load: a game that starts over while it waits replaces
-// the player's save.
+// The start sheet covers the board and #app is inert until the save has loaded, so nothing can be
+// played or saved over it before then. No timeout on the load: a game that starts over while it
+// waits replaces the player's save.
 async function start() {
   progress = await loadProgress();
-  loading = false;
+  if (!isOpen(progress.last)) progress.last = 1;
+  $("app").inert = false;
   gotoLevel(progress.last);
   showStart();
   requestAnimationFrame(frame);

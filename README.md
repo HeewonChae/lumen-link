@@ -1,6 +1,6 @@
 # Lumen Link
 
-A light-routing puzzle for the browser. Every tile holds a piece of a line; turn the tiles until the light of the core reaches every lamp and the whole board glows. Boards are built from the level number, so the campaign never runs out: plain boards first, then boards whose edges wrap around, then boards with two cores whose colours must never touch. A new daily puzzle appears each day. Playable by touch, mouse or keyboard, upright or sideways.
+A light-routing puzzle for the browser. Every tile holds a piece of a line; turn the tiles until the light of the core reaches every lamp and the whole board glows. Boards are built from the level number, so the campaign runs to level 99,999: plain boards first, then boards whose edges wrap around, then boards with two cores whose colours must never touch. A new daily puzzle appears each day. Playable by touch, mouse or keyboard, upright or sideways.
 
 ## How to play
 
