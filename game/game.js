@@ -62,25 +62,63 @@ addEventListener("resize", layout);
 new ResizeObserver(layout).observe($("stage"));
 
 // ---------- persistence ----------
-function loadProgress() {
-  const fresh = { unlocked: 1, last: 1, stars: {}, best: {}, daily: {} };
+const SAVE_VERSION = 1;
+// Keeps level seeds inside 32 bits and bounds the level numbers an edited save can bring in.
+const MAX_LEVEL = 99999;
+const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const entriesOf = (v) => (isRecord(v) ? Object.entries(v) : []);
+const isLevel = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_LEVEL;
+// Only the plain spelling of a level number, so "01" cannot stand beside "1".
+const isLevelKey = (k) => isLevel(Number(k)) && String(Number(k)) === k;
+const isStars = (s) => Number.isInteger(s) && s >= 1 && s <= 3;
+const isScore = (r) => isRecord(r) && Number.isInteger(r.m) && r.m >= 0 && Number.isFinite(r.t) && r.t >= 0;
+
+function freshProgress() {
+  return { v: SAVE_VERSION, unlocked: 1, last: 1, stars: {}, best: {}, daily: {} };
+}
+
+// Players can edit their saves, so keep only what fits the game. A save in the game's own
+// localStorage key may predate `v`; it has the same fields.
+function readSave(raw) {
+  const p = freshProgress();
+  if (!isRecord(raw)) return p;
+  if (isLevel(raw.unlocked)) p.unlocked = raw.unlocked;
+  p.last = isLevel(raw.last) ? raw.last : p.unlocked;
+  for (const [k, s] of entriesOf(raw.stars)) if (isLevelKey(k) && isStars(s)) p.stars[k] = s;
+  for (const [k, r] of entriesOf(raw.best)) if (isLevelKey(k) && isScore(r)) p.best[k] = { m: r.m, t: r.t };
+  for (const [k, r] of entriesOf(raw.daily)) {
+    if (DATE_KEY.test(k) && isScore(r) && isStars(r.s)) p.daily[k] = { m: r.m, t: r.t, s: r.s };
+  }
+  return p;
+}
+
+// The Forkomos save script keeps the save on the player's account on the site, and in
+// localStorage anywhere else. Without it, the game keeps its own.
+async function loadProgress() {
+  if (window.forkomos) return readSave(await window.forkomos.load());
   try {
-    const p = JSON.parse(localStorage.getItem(SAVE_KEY));
-    if (p && Number.isInteger(p.unlocked)) {
-      return { ...fresh, ...p, last: Number.isInteger(p.last) ? p.last : p.unlocked };
-    }
-  } catch { /* ignore */ }
-  return fresh;
+    return readSave(JSON.parse(localStorage.getItem(SAVE_KEY)));
+  } catch {
+    return freshProgress();
+  }
 }
 function saveProgress() {
+  if (window.forkomos) {
+    // Never throws. A save that is not kept leaves the game playable.
+    window.forkomos.save(progress).then((result) => {
+      if (!result.saved) console.warn(`Progress not saved: ${result.reason}`);
+    });
+    return;
+  }
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(progress)); } catch { /* ignore */ }
 }
 function loadMuted() { try { return localStorage.getItem(MUTE_KEY) === "1"; } catch { return false; } }
 
-const progress = loadProgress();
+let progress = freshProgress();
 
 function isOpen(lv) {
-  return lv >= 1 && (lv <= progress.unlocked || progress.stars[lv - 1] > 0 || CHAPTERS.some((c) => c.from === lv));
+  return isLevel(lv) && (lv <= progress.unlocked || progress.stars[lv - 1] > 0 || CHAPTERS.some((c) => c.from === lv));
 }
 function chapterOf(lv) { return CHAPTERS.find((c) => lv >= c.from && lv <= c.to); }
 function totalStars() { return Object.values(progress.stars).reduce((a, b) => a + b, 0); }
@@ -134,11 +172,12 @@ const sfx = {
 
 // ---------- state ----------
 let mode = "campaign"; // campaign | daily
-let level = isOpen(progress.last) ? progress.last : 1;
+let level = 1;
 let size, wrap, twin, cores, lamps, solution, solDepth, tiles, locked, spin, glow, flash;
 let owner, powered, dist, parentDir; // owner: -1 dark, 0 or 1 the core that lights the tile, SHORT
 let moves, par, solved, history, hintsLeft, hintUsed, timeStart, timeEnd, earned;
 let lockMode = false;
+let loading = true; // the save is still loading behind the start sheet
 let sparks = [];
 let ripples = [];
 let shake = 0;
@@ -572,7 +611,9 @@ function showStart() {
   $("play").textContent = stars ? `Continue · Level ${level}` : "Play";
   $("startStats").textContent = stars ? `${stars} ★ collected` : "";
   $("playDaily").textContent = today ? `Daily puzzle ${"★".repeat(today.s)}` : "Daily puzzle";
-  openSheet("start", "play");
+  // The start sheet is already open. Show its buttons without moving focus: the site's frame
+  // refuses focus() that does not follow a tap or key press.
+  for (const id of ["play", "playDaily", "startHelp"]) $(id).hidden = false;
 }
 
 function showLevels() {
@@ -691,7 +732,7 @@ addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   const sheet = topSheet();
-  if (k === "escape") { if (sheet) closeSheet(sheet); return; }
+  if (k === "escape") { if (sheet && !loading) closeSheet(sheet); return; }
   if (sheet) return; // a sheet is driven by its own focused buttons
   const onButton = e.target instanceof HTMLButtonElement;
   if (KEY_MOVES[k]) {
@@ -928,7 +969,16 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-gotoLevel(level);
+// The start sheet covers the board until the save has loaded, so nothing can be played or saved
+// over it before then. No timeout on the load: a game that starts over while it waits replaces
+// the player's save.
+async function start() {
+  progress = await loadProgress();
+  loading = false;
+  gotoLevel(progress.last);
+  showStart();
+  requestAnimationFrame(frame);
+}
+
 layout();
-showStart();
-requestAnimationFrame(frame);
+start();

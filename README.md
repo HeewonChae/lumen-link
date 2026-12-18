@@ -13,7 +13,7 @@ A light-routing puzzle for the browser. Every tile holds a piece of a line; turn
 - Mouse: right click or Shift+click turns the other way, middle click locks.
 - Keyboard: arrows or WASD move, Space turns (Shift+Space the other way), `X` locks, `Z` undo, `H` hint, `L` lock mode, `R` restart, `M` sound, Enter goes to the next level.
 
-Stars, best moves and times are kept in the browser's `localStorage`.
+On Forkomos, stars, best moves and times are saved to the player's account with the site's save script, so they follow the player to another browser or device. Opened anywhere else, they are kept in the browser's `localStorage`. The sound setting is always kept in the browser's `localStorage`.
 
 ## Run it locally
 
@@ -28,7 +28,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 | Path | What it is |
 |---|---|
-| `game/` | The game: `index.html`, `style.css`, `game.js`. One canvas, sound made with Web Audio, no build step, no outside requests |
+| `game/` | The game: `index.html`, `style.css`, `game.js`. One canvas, sound made with Web Audio, no build step. The only outside request is the Forkomos save script |
 | `media/cover.png` | The cover image, 1280×720 |
 | `media/gameplay.mp4` | A 10-second preview video, 1280×720 |
 | `RECIPE.md` | How the game was made |
