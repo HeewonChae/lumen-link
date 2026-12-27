@@ -28,7 +28,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 | Path | What it is |
 |---|---|
-| `game/` | The game: `index.html`, `style.css`, `game.js`. One canvas, sound made with Web Audio, no build step. The only outside request is the Forkomos save script |
+| `game/` | The game: `index.html`, `style.css`, `game.js`. One canvas, sound made with Web Audio, no build step. The only file from outside this folder is the Forkomos save script, which the site serves |
 | `media/cover.png` | The cover image, 1280×720 |
 | `media/gameplay.mp4` | A 10-second preview video, 1280×720 |
 | `RECIPE.md` | How the game was made |
@@ -37,4 +37,10 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 This game is made for [Forkomos](http://heeon-macbookair.tail19d071.ts.net:3100/), a place to publish browser games made with AI tools, play them, and fork them. It follows the layout of the [Forkomos starter template](https://github.com/HeewonChae/forkomos-starter), and the [creator docs](http://heeon-macbookair.tail19d071.ts.net:3100/docs) explain how to publish your own.
 
+## License
+
 The code is released under the GPL-3.0 license (see `LICENSE`).
+
+### Additional permission for the Forkomos scripts
+
+As a special exception to this game's license (for GPL-3.0 and AGPL-3.0, an additional permission under section 7), the copyright holders of this game give you permission to combine it with the Forkomos scripts (sdk/v1.js, sdk/v1-rooms.js and newer versions of them) and to share the combined game, without putting the scripts under this game's license or providing their source code. The scripts have their own terms. This game's license still applies to everything else. If you change the game, you may extend this exception to your version, but you don't have to.

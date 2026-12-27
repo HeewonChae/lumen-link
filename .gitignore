@@ -1,0 +1,3 @@
+# Test copies of the Forkomos scripts. The site serves its own, so don't commit these.
+**/sdk/v1.js
+**/sdk/v1-rooms.js
